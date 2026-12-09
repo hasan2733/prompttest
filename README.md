@@ -294,6 +294,7 @@ prompttest run --reporter json
 prompttest run --reporter junit
 prompttest run --reporter html > report.html  # self-contained page for CI artifacts
 prompttest run --reporter markdown > report.md  # Markdown summary for PRs or $GITHUB_STEP_SUMMARY (alias: md)
+prompttest run --reporter junit --output out/report.xml  # write the report to a file; the summary stays on the terminal
 prompttest run -v                  # include prompt and output in the pretty report
 prompttest run --quiet             # pretty: failures/errors and summary only (--verbose wins)
 prompttest run --fail-fast         # stop after the first failing case
@@ -312,6 +313,13 @@ with no failures or errors in the pretty reporter. An all-passing run prints
 only the summary. `--verbose` takes precedence when both are passed. JSON,
 JUnit, HTML, and Markdown output are unchanged by `--quiet`.
 
+`--output FILE` writes the reporter's output to `FILE` as UTF-8 instead of
+stdout, creating parent directories when needed, and prints only the summary
+line to the terminal. The file receives exactly what the same command would
+have printed, so `--quiet` and `--verbose` affect it the same way. If the path
+cannot be written (a directory in the way, permissions), the command exits `2`
+with `prompttest: Cannot write FILE: ...` on stderr. Exit codes are unchanged.
+
 When you pass a directory, prompttest searches it (skipping `.git`, virtualenvs, and similar) for `prompttest.yaml`, `tests.yaml`, and `*.prompttest.yaml`.
 
 Exit codes: `0` all cases passed (skipped cases are allowed), `1` one or more assertions failed, `2` a suite failed to load or a case errored (missing variable, missing mock response, API error).
@@ -327,7 +335,14 @@ A GitHub Actions job that stays hermetic:
   run: |
     pip install .
     prompttest lint examples
-    prompttest run examples --reporter junit > prompttest-junit.xml
+    prompttest run examples --reporter junit --output prompttest-junit.xml
+
+- name: Upload the report
+  if: always()
+  uses: actions/upload-artifact@v4
+  with:
+    name: prompttest-report
+    path: prompttest-junit.xml
 ```
 
 This repository's [CI workflow](.github/workflows/ci.yml) runs the unit tests and the example suites on Python 3.10–3.13.

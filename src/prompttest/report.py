@@ -23,6 +23,18 @@ def _use_color(stream: TextIO) -> bool:
     return hasattr(stream, "isatty") and stream.isatty()
 
 
+def summary_line(result: RunResult) -> str:
+    """Closing summary used by the pretty report and by the terminal when --output is set."""
+    parts = [f"{result.passed} passed"]
+    if result.failed:
+        parts.append(f"{result.failed} failed")
+    if result.errors:
+        parts.append(f"{result.errors} error{'s' if result.errors != 1 else ''}")
+    if result.skipped:
+        parts.append(f"{result.skipped} skipped")
+    return f"{', '.join(parts)} in {result.duration_s:.2f}s"
+
+
 def render_pretty(result: RunResult, *, stream: TextIO | None = None, verbose: bool = False, quiet: bool = False) -> None:
     stream = stream or sys.stdout
     color = _use_color(stream)
@@ -75,14 +87,7 @@ def render_pretty(result: RunResult, *, stream: TextIO | None = None, verbose: b
                 for line in item.output.splitlines() or [""]:
                     stream.write(f"          {line}\n")
 
-    parts = [f"{result.passed} passed"]
-    if result.failed:
-        parts.append(f"{result.failed} failed")
-    if result.errors:
-        parts.append(f"{result.errors} error{'s' if result.errors != 1 else ''}")
-    if result.skipped:
-        parts.append(f"{result.skipped} skipped")
-    stream.write(f"\n{', '.join(parts)} in {result.duration_s:.2f}s\n")
+    stream.write(f"\n{summary_line(result)}\n")
 
 
 def _json_case(item: CaseResult) -> dict:

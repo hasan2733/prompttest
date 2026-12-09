@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
 import sys
@@ -12,8 +13,8 @@ from prompttest import __version__
 from prompttest.errors import PromptTestError, SuiteLoadError
 from prompttest.interpolate import find_placeholders
 from prompttest.loader import discover_suite_files, load_suite, load_suites
-from prompttest.report import render
-from prompttest.runner import case_matches_filter, run_suites
+from prompttest.report import render, summary_line
+from prompttest.runner import CaseResult, RunResult, case_matches_filter, run_suites
 
 _INIT_SUITE = """# prompttest suite
 # Docs: https://github.com/metraflaxtech-png/prompttest
@@ -84,6 +85,13 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=["pretty", "json", "junit", "html", "markdown", "md"],
         default="pretty",
         help="Output format (default: pretty)",
+    )
+    run_cmd.add_argument(
+        "--output",
+        type=Path,
+        metavar="FILE",
+        help="Write the report to FILE instead of stdout, creating parent directories "
+        "(the summary line stays on the terminal)",
     )
     run_cmd.add_argument(
         "-v",
@@ -203,8 +211,30 @@ def _cmd_run(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         name_filter=args.name_filter,
     )
-    render(result, args.reporter, verbose=args.verbose, quiet=args.quiet)
+    if args.output is None:
+        render(result, args.reporter, verbose=args.verbose, quiet=args.quiet)
+    else:
+        _write_report(result, args)
+        print(summary_line(result))
     return result.exit_code
+
+
+def _write_report(result: RunResult, args: argparse.Namespace) -> None:
+    """Render exactly what stdout would receive, then write it to --output as UTF-8."""
+    buffer = io.StringIO()
+    render(
+        result,
+        args.reporter,
+        stream=buffer,
+        verbose=args.verbose,
+        quiet=args.quiet,
+    )
+    path: Path = args.output
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(buffer.getvalue(), encoding="utf-8", newline="")
+    except OSError as exc:
+        raise PromptTestError(f"Cannot write {path}: {exc}") from exc
 
 
 def _cmd_list(args: argparse.Namespace) -> int:

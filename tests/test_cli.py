@@ -4,8 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from prompttest import cli as cli_module
 from prompttest.cli import main
 from prompttest.providers.mock import MockProvider
+from prompttest.runner import CaseResult, RunResult
 
 
 def test_run_examples_passes():
@@ -689,3 +691,75 @@ cases:
     assert "missing template variable: name" in capsys.readouterr().err
     assert main(["lint", str(path), "--filter", "absent"]) == 2
     assert "No cases match filter: 'absent'" in capsys.readouterr().err
+
+
+def _fixed_run_result() -> RunResult:
+    """Two cases with fixed durations, so file content can be compared byte for byte."""
+    return RunResult(
+        [
+            CaseResult(
+                suite="d\u00e9m\u00f6",
+                case="greets",
+                status="pass",
+                path="suite.yaml",
+                output="h\u00e9llo \u2713",
+                duration_s=0.25,
+            ),
+            CaseResult(
+                suite="d\u00e9m\u00f6",
+                case="classifies",
+                status="fail",
+                path="suite.yaml",
+                output="nope",
+                duration_s=0.5,
+            ),
+        ]
+    )
+
+
+@pytest.fixture
+def fixed_run(monkeypatch):
+    result = _fixed_run_result()
+    monkeypatch.setattr(cli_module, "load_suites", lambda paths: [])
+    monkeypatch.setattr(cli_module, "run_suites", lambda *args, **kwargs: result)
+    return result
+
+
+@pytest.mark.parametrize("reporter", ["pretty", "json", "junit", "html", "markdown"])
+def test_run_output_file_matches_stdout(fixed_run, tmp_path: Path, capsys, reporter):
+    assert main(["run", "suite.yaml", "--reporter", reporter]) == 1
+    expected = capsys.readouterr().out
+    assert expected
+
+    target = tmp_path / "artifacts" / "nested" / f"report.{reporter}"
+    assert main(["run", "suite.yaml", "--reporter", reporter, "--output", str(target)]) == 1
+    captured = capsys.readouterr()
+    assert target.is_file()
+    actual = target.read_text(encoding="utf-8")
+    if reporter == "junit":
+        # ElementTree stamps the stream's encoding label into the XML declaration:
+        # pytest's captured stdout reports "UTF-8", an in-memory buffer "utf-8".
+        assert actual.replace("encoding='utf-8'", "encoding='UTF-8'") == expected
+    else:
+        assert actual == expected
+    assert "d\u00e9m\u00f6".encode("utf-8") in target.read_bytes()
+    assert captured.out == "1 passed, 1 failed in 0.75s\n"
+    assert captured.err == ""
+
+
+def test_run_output_rejects_directory_target(fixed_run, tmp_path: Path, capsys):
+    assert main(["run", "suite.yaml", "--output", str(tmp_path)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("prompttest: Cannot write ")
+    assert str(tmp_path) in err
+
+
+def test_run_output_rejects_parent_that_is_a_file(fixed_run, tmp_path: Path, capsys):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    target = blocker / "report.json"
+    assert main(["run", "suite.yaml", "--reporter", "json", "--output", str(target)]) == 2
+    err = capsys.readouterr().err
+    assert "prompttest: Cannot write " in err
+    assert str(target) in err
+    assert not target.exists()
