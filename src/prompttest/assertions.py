@@ -96,6 +96,23 @@ def _contains(output: str, value: Any) -> AssertionResult:
     )
 
 
+def _contains_ignore_case(output: str, value: Any) -> AssertionResult:
+    if isinstance(value, list):
+        return AssertionResult(
+            "contains_ignore_case",
+            False,
+            "contains_ignore_case expects a string; use contains_all or contains_any for lists",
+        )
+    needle = _as_str(value)
+    if needle.lower() in output.lower():
+        return AssertionResult("contains_ignore_case", True, f"found {needle!r}")
+    return AssertionResult(
+        "contains_ignore_case",
+        False,
+        f"expected {needle!r} (ignore case) to appear in output: {_preview(output)!r}",
+    )
+
+
 def _not_contains(output: str, value: Any) -> AssertionResult:
     if isinstance(value, list):
         return AssertionResult(
@@ -586,6 +603,7 @@ def _json_path(output: str, value: Any) -> AssertionResult:
 
 _ASSERTIONS: dict[str, Callable[[str, Any], AssertionResult]] = {
     "contains": _contains,
+    "contains_ignore_case": _contains_ignore_case,
     "not_contains": _not_contains,
     "contains_all": _contains_all,
     "contains_any": _contains_any,
