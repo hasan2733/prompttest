@@ -231,6 +231,7 @@ Each item in `expect` is a mapping of assertion name to value. You can put sever
 | Assertion | Passes when |
 |---|---|
 | `contains` | the string appears in the output |
+| `contains_ignore_case` | like `contains`, case-insensitive |
 | `not_contains` | the string does not appear |
 | `contains_all` | every string in the list appears |
 | `contains_any` | at least one string in the list appears |
