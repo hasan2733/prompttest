@@ -55,6 +55,8 @@ def render_pretty(result: RunResult, *, stream: TextIO | None = None, verbose: b
         stream.write(f"\n{suite_name}  ({len(cases)} case{'s' if len(cases) != 1 else ''})\n")
         for item in shown:
             line = f"  {status_label[item.status]}  {item.case}"
+            if item.attempts > 1:
+                line += f"  ({item.passed_attempts}/{item.attempts} passed)"
             if item.status == "skip" and item.skip_reason:
                 line += f" — {item.skip_reason}"
             stream.write(line + "\n")
@@ -83,6 +85,32 @@ def render_pretty(result: RunResult, *, stream: TextIO | None = None, verbose: b
     stream.write(f"\n{', '.join(parts)} in {result.duration_s:.2f}s\n")
 
 
+def _json_case(item: CaseResult) -> dict:
+    """One JSON case row. A case without `repeat` keeps the shape it had before repeats existed."""
+    row = {
+        "suite": item.suite,
+        "case": item.case,
+        "status": item.status,
+        "path": item.path,
+        "duration_s": round(item.duration_s, 6),
+        "output": item.output,
+        "error": item.error,
+        "skip_reason": item.skip_reason,
+        "assertions": [
+            {
+                "name": assertion.name,
+                "passed": assertion.passed,
+                "message": assertion.message,
+            }
+            for assertion in item.assertions
+        ],
+    }
+    if item.attempts > 1:
+        row["attempts"] = item.attempts
+        row["passed_attempts"] = item.passed_attempts
+    return row
+
+
 def render_json(result: RunResult, *, stream: TextIO | None = None) -> None:
     stream = stream or sys.stdout
     payload = {
@@ -96,27 +124,7 @@ def render_json(result: RunResult, *, stream: TextIO | None = None) -> None:
             "duration_s": round(result.duration_s, 6),
             "exit_code": result.exit_code,
         },
-        "results": [
-            {
-                "suite": item.suite,
-                "case": item.case,
-                "status": item.status,
-                "path": item.path,
-                "duration_s": round(item.duration_s, 6),
-                "output": item.output,
-                "error": item.error,
-                "skip_reason": item.skip_reason,
-                "assertions": [
-                    {
-                        "name": assertion.name,
-                        "passed": assertion.passed,
-                        "message": assertion.message,
-                    }
-                    for assertion in item.assertions
-                ],
-            }
-            for item in result.results
-        ],
+        "results": [_json_case(item) for item in result.results],
     }
     stream.write(json.dumps(payload, indent=2, ensure_ascii=False))
     stream.write("\n")
@@ -166,6 +174,10 @@ def render_junit(result: RunResult, *, stream: TextIO | None = None) -> None:
                     "time": f"{item.duration_s:.6f}",
                 },
             )
+            if item.attempts > 1:
+                ET.SubElement(case_el, "system-out").text = (
+                    f"{item.passed_attempts}/{item.attempts} attempts passed"
+                )
             if item.status == "fail":
                 messages = [
                     f"{assertion.name}: {assertion.message}"
@@ -245,8 +257,9 @@ def render_html(result: RunResult, *, stream: TextIO | None = None) -> None:
         for item in grouped[suite_name]:
             status = escape(item.status)
             stream.write(f'<article class="case {status}">\n')
+            ratio = f" ({item.passed_attempts}/{item.attempts} passed)" if item.attempts > 1 else ""
             stream.write(
-                f'<h3><span class="status">{status.upper()}</span> {escape(item.case)}</h3>\n'
+                f'<h3><span class="status">{status.upper()}</span> {escape(item.case)}{ratio}</h3>\n'
             )
             stream.write(f'<p class="duration">{item.duration_s:.3f}s</p>\n')
             if item.status == "skip" and item.skip_reason:
@@ -308,6 +321,8 @@ def render_markdown(result: RunResult, *, stream: TextIO | None = None) -> None:
         stream.write("| --- | --- | --- |\n")
         for item in grouped[suite_name]:
             case_name = _md_escape(item.case.replace("\n", " "))
+            if item.attempts > 1:
+                case_name += _md_escape(f" ({item.passed_attempts}/{item.attempts} passed)")
             status = _md_escape(item.status.upper())
             stream.write(f"| {case_name} | {status} | {item.duration_s:.3f}s |\n")
 

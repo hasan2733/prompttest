@@ -30,6 +30,8 @@ class CaseResult:
     error: str | None = None
     skip_reason: str | None = None
     duration_s: float = 0.0
+    attempts: int = 1
+    passed_attempts: int = 1
 
 
 @dataclass
@@ -207,57 +209,96 @@ def _run_case(
             duration_s=time.perf_counter() - started,
         )
 
+    attempts = max(1, case.repeat)
+    outcomes = [_run_attempt(provider, prompt, case, timeout) for _ in range(attempts)]
+    passed_attempts = sum(1 for outcome in outcomes if outcome[0] == "pass")
+    if attempts == 1:
+        status, output, assertions, error = outcomes[0]
+        return CaseResult(
+            suite=suite.name,
+            case=case.name,
+            status=status,
+            path=path,
+            output=output,
+            prompt=prompt,
+            assertions=assertions,
+            error=error,
+            duration_s=time.perf_counter() - started,
+            attempts=1,
+            passed_attempts=passed_attempts,
+        )
+
+    if all(outcome[0] == "error" for outcome in outcomes):
+        # Every attempt failed the same way: the provider, not the model's answer, needs attention.
+        return CaseResult(
+            suite=suite.name,
+            case=case.name,
+            status="error",
+            path=path,
+            prompt=prompt,
+            error=outcomes[-1][3],
+            duration_s=time.perf_counter() - started,
+            attempts=attempts,
+            passed_attempts=0,
+        )
+
+    met = passed_attempts / attempts >= case.pass_threshold
+    # The ratio leads, so a CI failure shows how often the case passed before any one attempt's diff.
+    assertions = [AssertionResult(
+        name="pass_threshold",
+        passed=met,
+        message=f"{passed_attempts}/{attempts} attempts passed; threshold {case.pass_threshold:g}",
+    )]
+    assertions.extend(_failed_assertions(outcomes))
+    output = next((outcome[1] for outcome in reversed(outcomes) if outcome[1] is not None), None)
+    return CaseResult(
+        suite=suite.name,
+        case=case.name,
+        status="pass" if met else "fail",
+        path=path,
+        output=output,
+        prompt=prompt,
+        assertions=assertions,
+        duration_s=time.perf_counter() - started,
+        attempts=attempts,
+        passed_attempts=passed_attempts,
+    )
+
+
+def _run_attempt(
+    provider: Provider,
+    prompt: str,
+    case: Any,
+    timeout: float | None,
+) -> tuple[Status, str | None, list[AssertionResult], str | None]:
+    """One provider call and its assertions: status, output, assertions and error."""
     try:
         if timeout is None:
             output = provider.complete(prompt, case)
         else:
             output = _complete_with_timeout(provider, prompt, case, timeout)
     except _CaseTimeoutError as exc:
-        return CaseResult(
-            suite=suite.name,
-            case=case.name,
-            status="fail",
-            path=path,
-            prompt=prompt,
-            assertions=[
-                AssertionResult(
-                    name="timeout",
-                    passed=False,
-                    message=str(exc),
-                )
-            ],
-            duration_s=time.perf_counter() - started,
-        )
+        return "fail", None, [AssertionResult(name="timeout", passed=False, message=str(exc))], None
     except ProviderError as exc:
-        return CaseResult(
-            suite=suite.name,
-            case=case.name,
-            status="error",
-            path=path,
-            prompt=prompt,
-            error=str(exc),
-            duration_s=time.perf_counter() - started,
-        )
+        return "error", None, [], str(exc)
     except Exception as exc:  # noqa: BLE001 - surface unexpected provider bugs
-        return CaseResult(
-            suite=suite.name,
-            case=case.name,
-            status="error",
-            path=path,
-            prompt=prompt,
-            error=f"Provider raised {type(exc).__name__}: {exc}",
-            duration_s=time.perf_counter() - started,
-        )
+        return "error", None, [], f"Provider raised {type(exc).__name__}: {exc}"
 
     assertions = run_assertions(output, case.expect)
     failed = [item for item in assertions if not item.passed]
-    return CaseResult(
-        suite=suite.name,
-        case=case.name,
-        status="fail" if failed else "pass",
-        path=path,
-        output=output,
-        prompt=prompt,
-        assertions=assertions,
-        duration_s=time.perf_counter() - started,
-    )
+    return ("fail" if failed else "pass"), output, assertions, None
+
+
+def _failed_assertions(
+    outcomes: list[tuple[Status, str | None, list[AssertionResult], str | None]],
+) -> list[AssertionResult]:
+    """One row per distinct failing assertion across the attempts, in first-seen order."""
+    seen: set[tuple[str, str]] = set()
+    rows: list[AssertionResult] = []
+    for _, _, assertions, _ in outcomes:
+        for assertion in assertions:
+            key = (assertion.name, assertion.message)
+            if not assertion.passed and key not in seen:
+                seen.add(key)
+                rows.append(assertion)
+    return rows

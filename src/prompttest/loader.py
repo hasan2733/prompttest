@@ -132,7 +132,9 @@ def load_suite(path: Path) -> Suite:
 
     prompt_template = _load_prompt(data, path)
     provider = _load_provider(data.get("provider"), path)
-    cases = _load_cases(data.get("cases"), path)
+    default_repeat, default_threshold = _suite_repeat(data, path)
+    cases = _load_cases(data.get("cases"), path, default_repeat=default_repeat,
+                        default_threshold=default_threshold)
     return Suite(
         name=name,
         path=path,
@@ -140,6 +142,16 @@ def load_suite(path: Path) -> Suite:
         provider=provider,
         cases=cases,
     )
+
+
+def _suite_repeat(data: dict[str, Any], path: Path) -> tuple[int, float]:
+    """A suite-wide repeat and threshold that cases inherit, so a flaky suite is set in one place."""
+    repeat = _load_repeat(data["repeat"], f"{path}: repeat") if "repeat" in data else 1
+    threshold = (_load_pass_threshold(data["pass_threshold"], f"{path}: pass_threshold")
+                 if "pass_threshold" in data else 1.0)
+    if repeat == 1 and threshold != 1.0:
+        raise SuiteLoadError(f"{path}: pass_threshold needs repeat greater than 1")
+    return repeat, threshold
 
 
 def _load_prompt(data: dict[str, Any], path: Path) -> str:
@@ -345,6 +357,36 @@ def _expand_case_name(
     return name.strip()
 
 
+MAX_REPEAT = 100
+
+
+def _load_repeat(value: Any, loc: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise SuiteLoadError(f"{loc}: repeat must be an integer")
+    if not 1 <= value <= MAX_REPEAT:
+        raise SuiteLoadError(f"{loc}: repeat must be between 1 and {MAX_REPEAT}")
+    return value
+
+
+def _load_pass_threshold(value: Any, loc: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise SuiteLoadError(f"{loc}: pass_threshold must be a fraction above 0 and up to 1")
+    threshold = float(value)
+    if not math.isfinite(threshold) or not 0 < threshold <= 1:
+        raise SuiteLoadError(f"{loc}: pass_threshold must be a fraction above 0 and up to 1")
+    return threshold
+
+
+def _repeat_pair(item: dict[str, Any], loc: str, default_repeat: int, default_threshold: float) -> tuple[int, float]:
+    """A case's repeat and threshold, falling back to the suite default and validating the pair."""
+    repeat = _load_repeat(item["repeat"], f"{loc}: repeat") if "repeat" in item else default_repeat
+    threshold = (_load_pass_threshold(item["pass_threshold"], f"{loc}: pass_threshold")
+                 if "pass_threshold" in item else default_threshold)
+    if repeat == 1 and threshold != 1.0:
+        raise SuiteLoadError(f"{loc}: pass_threshold needs repeat greater than 1")
+    return repeat, threshold
+
+
 def _load_case_timeout(value: Any, loc: str) -> float:
     try:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -357,7 +399,8 @@ def _load_case_timeout(value: Any, loc: str) -> float:
     return timeout
 
 
-def _load_cases(raw: Any, path: Path) -> list[Case]:
+def _load_cases(raw: Any, path: Path, *, default_repeat: int = 1,
+                default_threshold: float = 1.0) -> list[Case]:
     """Load YAML cases and expand external JSONL/CSV cases."""
     if raw is None:
         raise SuiteLoadError(f"{path}: suite must include a non-empty cases list")
@@ -374,6 +417,7 @@ def _load_cases(raw: Any, path: Path) -> list[Case]:
             raise SuiteLoadError(f"{loc} must be a mapping")
 
         timeout = _load_case_timeout(item["timeout"], loc) if "timeout" in item else None
+        repeat, pass_threshold = _repeat_pair(item, loc, default_repeat, default_threshold)
         skip_value = item.get("skip", False)
         if isinstance(skip_value, bool):
             skip = skip_value
@@ -462,6 +506,8 @@ def _load_cases(raw: Any, path: Path) -> list[Case]:
                     skip_reason=skip_reason,
                     timeout=timeout,
                     tags=tags,
+                    repeat=repeat,
+                    pass_threshold=pass_threshold,
                 )
             )
 

@@ -173,6 +173,25 @@ cases:
 
 Skipped cases appear as `SKIP` in reports and do not make an otherwise passing run fail.
 
+### Repeat a flaky case
+
+A model call can pass once and fail the next time. Set `repeat` to call the case several times and `pass_threshold` to the fraction of attempts that must pass:
+
+```yaml
+repeat: 3            # suite default: every case runs three times
+pass_threshold: 0.8  # suite default: at least 80% of the attempts must pass
+cases:
+  - name: classifier-is-stable
+    vars:
+      text: "The login button does nothing."
+    repeat: 5
+    pass_threshold: 0.6
+    expect:
+      - equals: bug
+```
+
+`repeat` is an integer from 1 to 100 (default 1) and `pass_threshold` is a fraction above 0 and up to 1 (default 1, so every attempt must pass). Both can be set on a case or at the top of the suite; a case value wins, and `pass_threshold` needs a `repeat` above 1. A case passes when its passing attempts meet the threshold; a run where every attempt errored is reported as an error instead. Reports show the ratio as `3/5 passed` in the pretty output, as `attempts` and `passed_attempts` in JSON, and in one JUnit `testcase` whose `system-out` and failure message carry the ratio. A case without `repeat` keeps exactly the JSON shape it had before.
+
 ### Call a real model
 
 ```yaml

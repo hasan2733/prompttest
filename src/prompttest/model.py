@@ -29,6 +29,8 @@ class Case:
     skip_reason: str | None = None
     timeout: float | None = None
     tags: tuple[str, ...] = ()
+    repeat: int = 1
+    pass_threshold: float = 1.0
 
 
 @dataclass(frozen=True)
