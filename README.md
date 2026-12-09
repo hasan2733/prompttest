@@ -84,6 +84,31 @@ Message: {{message}}
 
 You can also put the template inline with `prompt: |` instead of `prompt_file`.
 
+### Environment variables
+
+Suites can read values from the environment with `${NAME}`, so a base URL,
+fixture path or model name lives in the shell instead of the file:
+
+```yaml
+provider:
+  name: openai
+  base_url: ${PROMPTTEST_BASE_URL}
+  model: ${PROMPTTEST_MODEL:-gpt-4.1-mini}
+
+cases:
+  - name: smoke
+    vars:
+      message: ${PROMPTTEST_MESSAGE:-hello}
+    expect:
+      - max_chars: 20
+```
+
+`${NAME:-default}` uses `default` when `NAME` is unset or empty. A reference
+with no default that is not set fails the load and names the variable; it is
+never replaced with an empty string, and the error never prints a value.
+References are expanded in the prompt (inline or `prompt_file`), each case's
+`vars`, and the provider's `model`, `base_url` and `api_key_env`.
+
 Add an optional list such as `tags: [smoke, json]` to a case to group it
 without changing its name. Run `prompttest run examples --tag smoke` to
 select cases. Repeated options (for example, `--tag smoke --tag json`)

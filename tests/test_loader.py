@@ -350,3 +350,50 @@ cases:
 
     with pytest.raises(SuiteLoadError, match="contains no rows"):
         load_suite(path)
+
+
+def test_expands_environment_variables_in_prompt_vars_and_provider(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("PROMPTTEST_TEST_GREETING", "Hello")
+    monkeypatch.setenv("PROMPTTEST_TEST_PERSON", "Ada")
+    monkeypatch.setenv("PROMPTTEST_TEST_BASE_URL", "https://models.test/v1")
+    path = _write(
+        tmp_path / "prompttest.yaml",
+        """prompt: "${PROMPTTEST_TEST_GREETING} {{person}}"
+provider:
+  name: openai
+  base_url: ${PROMPTTEST_TEST_BASE_URL}
+  model: ${PROMPTTEST_TEST_MODEL:-mock-small}
+cases:
+  - name: one
+    vars:
+      person: ${PROMPTTEST_TEST_PERSON}
+    expect:
+      - contains: "{{person}}"
+""",
+    )
+
+    suite = load_suite(path)
+
+    assert suite.prompt_template == "Hello {{person}}"
+    assert suite.provider.base_url == "https://models.test/v1"
+    assert suite.provider.model == "mock-small"
+    assert suite.cases[0].vars == {"person": "Ada"}
+
+
+def test_missing_environment_variable_fails_the_load_with_its_name(tmp_path):
+    path = _write(
+        tmp_path / "prompttest.yaml",
+        """prompt: "POST ${PROMPTTEST_TEST_MISSING_URL}"
+cases:
+  - name: one
+    expect: []
+""",
+    )
+
+    with pytest.raises(
+        SuiteLoadError, match="PROMPTTEST_TEST_MISSING_URL"
+    ) as excinfo:
+        load_suite(path)
+    assert "prompt" in str(excinfo.value)

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Mapping
 from typing import Any
 
-from prompttest.errors import InterpolateError
+from prompttest.errors import EnvVarError, InterpolateError
 
 _PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
+
+# ${NAME} or ${NAME:-default}. The variable name follows shell rules, and the
+# default may contain any character except a closing brace.
+_ENV_PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
 def find_placeholders(template: str) -> list[str]:
@@ -47,6 +53,55 @@ def interpolate(template: str, variables: dict[str, Any] | None) -> str:
             f"Missing template variable{'s' if len(unique) != 1 else ''}: {names}"
         )
     return rendered
+
+
+def expand_env(text: str, environ: Mapping[str, str] | None = None) -> str:
+    """Replace ``${NAME}`` with the environment variable ``NAME``.
+
+    ``${NAME:-default}`` falls back to *default* when ``NAME`` is unset or
+    empty, like the shell's ``:-`` expansion. A reference without a default
+    that cannot be resolved raises :class:`EnvVarError`, and the message names
+    only the variable: values are never echoed back.
+    """
+    environ = os.environ if environ is None else environ
+    missing: list[str] = []
+
+    def _replace(match: re.Match[str]) -> str:
+        name = match.group(1)
+        default = match.group(2)
+        value = environ.get(name)
+        if value:
+            return value
+        if default is not None:
+            return default
+        missing.append(name)
+        return match.group(0)
+
+    rendered = _ENV_PLACEHOLDER.sub(_replace, text)
+    if missing:
+        unique = list(dict.fromkeys(missing))
+        names = ", ".join(unique)
+        raise EnvVarError(
+            f"Missing environment variable{'s' if len(unique) != 1 else ''}: {names}. "
+            "Set it in the environment or give a default with ${NAME:-default}."
+        )
+    return rendered
+
+
+def expand_env_value(value: Any, environ: Mapping[str, str] | None = None) -> Any:
+    """Recursively expand ``${NAME}`` references in strings, lists and mappings."""
+    if isinstance(value, str):
+        return expand_env(value, environ)
+
+    if isinstance(value, list):
+        return [expand_env_value(item, environ) for item in value]
+
+    if isinstance(value, dict):
+        return {
+            key: expand_env_value(item, environ) for key, item in value.items()
+        }
+
+    return value
 
 
 def interpolate_value(value: Any, variables: dict[str, Any]) -> Any:

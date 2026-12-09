@@ -11,9 +11,25 @@ from typing import Any
 
 import yaml
 
-from prompttest.errors import InterpolateError, SuiteLoadError
-from prompttest.interpolate import interpolate_value
+from prompttest.errors import EnvVarError, InterpolateError, SuiteLoadError
+from prompttest.interpolate import expand_env, expand_env_value, interpolate_value
 from prompttest.model import Case, ProviderConfig, Suite
+
+
+def _expand_env(text: str, path: Path, field: str) -> str:
+    """Expand ``${NAME}`` references, naming the suite and field on failure."""
+    try:
+        return expand_env(text)
+    except EnvVarError as exc:
+        raise SuiteLoadError(f"{path}: {field}: {exc}") from exc
+
+
+def _expand_env_in(value: Any, path: Path, field: str) -> Any:
+    """Recursively expand ``${NAME}`` references in a parsed YAML value."""
+    try:
+        return expand_env_value(value)
+    except EnvVarError as exc:
+        raise SuiteLoadError(f"{path}: {field}: {exc}") from exc
 
 SUITE_FILENAMES = frozenset(
     {
@@ -143,14 +159,16 @@ def _load_prompt(data: dict[str, Any], path: Path) -> str:
                 f"{path}: prompt file not found: {data['prompt_file']}"
             )
         try:
-            return prompt_path.read_text(encoding="utf-8")
+            return _expand_env(
+                prompt_path.read_text(encoding="utf-8"), path, "prompt_file"
+            )
         except OSError as exc:
             raise SuiteLoadError(f"{path}: cannot read prompt file: {exc}") from exc
 
     prompt = data["prompt"]
     if not isinstance(prompt, str) or not prompt.strip():
         raise SuiteLoadError(f"{path}: `prompt` must be a non-empty string")
-    return prompt
+    return _expand_env(prompt, path, "prompt")
 
 
 def _load_provider(raw: Any, path: Path) -> ProviderConfig:
@@ -189,10 +207,14 @@ def _load_provider(raw: Any, path: Path) -> ProviderConfig:
     model = raw.get("model")
     if model is not None and not isinstance(model, str):
         raise SuiteLoadError(f"{path}: `provider.model` must be a string")
+    if isinstance(model, str):
+        model = _expand_env(model, path, "provider.model")
 
     base_url = raw.get("base_url")
     if base_url is not None and not isinstance(base_url, str):
         raise SuiteLoadError(f"{path}: `provider.base_url` must be a string")
+    if isinstance(base_url, str):
+        base_url = _expand_env(base_url, path, "provider.base_url")
 
     temperature = raw.get("temperature", 0.0)
     try:
@@ -216,6 +238,7 @@ def _load_provider(raw: Any, path: Path) -> ProviderConfig:
         raise SuiteLoadError(
             f"{path}: `provider.api_key_env` must be a non-empty string"
         )
+    api_key_env = _expand_env(api_key_env, path, "provider.api_key_env")
 
     return ProviderConfig(
         name=name.strip(),
@@ -385,6 +408,7 @@ def _load_cases(raw: Any, path: Path) -> list[Case]:
         base_variables = item.get("vars") or {}
         if not isinstance(base_variables, dict):
             raise SuiteLoadError(f"{loc}: vars must be a mapping")
+        base_variables = _expand_env_in(base_variables, path, f"{loc}: vars")
 
         expect = item.get("expect")
         if expect is None:
@@ -395,6 +419,7 @@ def _load_cases(raw: Any, path: Path) -> list[Case]:
         for row_index, row in enumerate(rows, start=1):
             variables = dict(row or {})
             variables.update(base_variables)
+            variables = _expand_env_in(variables, path, f"{loc}: vars")
 
             if (
                 row is not None
