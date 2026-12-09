@@ -13,7 +13,7 @@ from prompttest.errors import PromptTestError, SuiteLoadError
 from prompttest.interpolate import find_placeholders
 from prompttest.loader import discover_suite_files, load_suite, load_suites
 from prompttest.report import render
-from prompttest.runner import run_suites
+from prompttest.runner import case_matches_filter, run_suites
 
 _INIT_SUITE = """# prompttest suite
 # Docs: https://github.com/metraflaxtech-png/prompttest
@@ -114,6 +114,14 @@ def _build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Run cases with this tag (repeat to require all listed tags)",
     )
+    run_cmd.add_argument(
+        "--filter",
+        "-k",
+        dest="name_filter",
+        metavar="PATTERN",
+        help="Run cases whose name contains PATTERN, or matches it as a glob with * and ? "
+        "(case-sensitive; other cases are skipped)",
+    )
     run_cmd.set_defaults(handler=_cmd_run)
 
     lint_cmd = sub.add_parser(
@@ -121,6 +129,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Validate suite files without calling a model",
     )
     _add_path_args(lint_cmd)
+    lint_cmd.add_argument(
+        "--filter",
+        "-k",
+        dest="name_filter",
+        metavar="PATTERN",
+        help="Check only cases whose name contains PATTERN, or matches it as a glob "
+        "with * and ? (case-sensitive)",
+    )
     lint_cmd.set_defaults(handler=_cmd_lint)
 
     list_cmd = sub.add_parser(
@@ -185,6 +201,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         fail_fast=args.fail_fast,
         tags=args.tag,
         timeout=args.timeout,
+        name_filter=args.name_filter,
     )
     render(result, args.reporter, verbose=args.verbose, quiet=args.quiet)
     return result.exit_code
@@ -212,6 +229,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
 
 def _cmd_lint(args: argparse.Namespace) -> int:
     files = discover_suite_files(_paths_or_cwd(args))
+    pattern = args.name_filter
     errors: list[str] = []
     warnings: list[str] = []
     case_count = 0
@@ -223,6 +241,8 @@ def _cmd_lint(args: argparse.Namespace) -> int:
             continue
         placeholders = set(find_placeholders(suite.prompt_template))
         for case in suite.cases:
+            if pattern is not None and not case_matches_filter(case.name, pattern):
+                continue
             case_count += 1
             missing = sorted(name for name in placeholders if name not in case.vars)
             if missing and not case.skip:
@@ -254,6 +274,8 @@ def _cmd_lint(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    if pattern is not None and case_count == 0:
+        raise PromptTestError(f"No cases match filter: {pattern!r}")
     for message in warnings:
         print(f"warning: {message}", file=sys.stderr)
     print(f"prompttest lint: {len(files)} file(s), {case_count} case(s) ok")

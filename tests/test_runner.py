@@ -343,3 +343,82 @@ cases:
     assert [item.status for item in result.results] == ["fail", "pass"]
     assert result.results[0].assertions[0].name == "timeout"
     assert "0.01s" in result.results[0].assertions[0].message
+
+
+def test_name_filter_skips_unmatched_without_calling_provider(tmp_path, monkeypatch):
+    path = _write_suite(
+        tmp_path,
+        """
+prompt: go
+provider:
+  name: mock
+  default_response: ok
+cases:
+  - name: login-broken
+    expect: [{equals: ok}]
+  - name: dark-mode
+    expect: [{equals: ok}]
+""",
+    )
+    calls = []
+
+    def complete(self, prompt, case):
+        calls.append(case.name)
+        return "ok"
+
+    monkeypatch.setattr(MockProvider, "complete", complete)
+    result = run_suites([load_suite(path)], name_filter="login")
+    assert calls == ["login-broken"]
+    assert [item.status for item in result.results] == ["pass", "skip"]
+    assert result.skipped == 1
+    assert result.exit_code == 0
+    assert result.results[1].skip_reason == "filtered out by --filter 'login'"
+
+
+def test_name_filter_glob_and_case_sensitivity(tmp_path):
+    path = _write_suite(
+        tmp_path,
+        """
+prompt: go
+provider:
+  name: mock
+  default_response: ok
+cases:
+  - name: Login-broken
+    expect: [{equals: ok}]
+  - name: login-slow
+    expect: [{equals: ok}]
+""",
+    )
+    suite = load_suite(path)
+    glob_result = run_suites([suite], name_filter="login-*")
+    assert {item.case for item in glob_result.results if item.status == "pass"} == {
+        "login-slow"
+    }
+    assert run_suites([suite], name_filter="login").passed == 1
+    with pytest.raises(Exception, match="No cases match filter: 'LOGIN'"):
+        run_suites([suite], name_filter="LOGIN")
+
+
+def test_name_filter_combination_with_tags_needs_one_case_to_match(tmp_path):
+    path = _write_suite(
+        tmp_path,
+        """
+prompt: go
+provider:
+  name: mock
+  default_response: ok
+cases:
+  - name: login-smoke
+    tags: [smoke]
+    expect: [{equals: ok}]
+  - name: login-slow
+    tags: [slow]
+    expect: [{equals: ok}]
+""",
+    )
+    suite = load_suite(path)
+    result = run_suites([suite], name_filter="login", tags=["slow"])
+    assert [item.status for item in result.results] == ["skip", "pass"]
+    with pytest.raises(Exception, match=r"No cases match filter: 'login' \(tags: missing\)"):
+        run_suites([suite], name_filter="login", tags=["missing"])

@@ -499,3 +499,193 @@ def test_lint_rejects_invalid_tags(tmp_path, capsys, tags):
     )
     assert main(["lint", str(path)]) == 2
     assert "tags must be a list of non-empty strings" in capsys.readouterr().err
+
+
+@pytest.fixture
+def filter_suite(tmp_path):
+    path = tmp_path / "tests.yaml"
+    path.write_text(
+        """prompt: go
+provider:
+  name: mock
+  default_response: ok
+cases:
+  - name: login-broken
+    expect: [{equals: ok}]
+  - name: dark-mode
+    expect: [{equals: ok}]
+  - name: login-slow
+    expect: [{equals: ok}]
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.mark.parametrize(
+    ("pattern", "called", "skipped"),
+    [
+        ("dark", ["dark-mode"], 2),
+        ("login", ["login-broken", "login-slow"], 1),
+        ("login-*", ["login-broken", "login-slow"], 1),
+        ("*-mode", ["dark-mode"], 2),
+        ("?ark-mode", ["dark-mode"], 2),
+    ],
+)
+def test_run_filter_selects_cases_by_name(
+    filter_suite, capsys, monkeypatch, pattern, called, skipped
+):
+    calls = []
+
+    def complete(self, prompt, case):
+        calls.append(case.name)
+        return "ok"
+
+    monkeypatch.setattr(MockProvider, "complete", complete)
+    assert main(["run", str(filter_suite), "--filter", pattern, "--reporter", "json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert calls == called
+    assert payload["summary"]["skipped"] == skipped
+    assert payload["summary"]["passed"] == len(called)
+    statuses = {row["case"]: row["status"] for row in payload["results"]}
+    assert {name for name, status in statuses.items() if status == "pass"} == set(called)
+    for row in payload["results"]:
+        if row["status"] == "skip":
+            assert pattern in (row["skip_reason"] or "")
+
+
+def test_run_filter_is_case_sensitive(filter_suite, capsys):
+    assert main(["run", str(filter_suite), "--filter", "LOGIN"]) == 2
+    assert "No cases match filter: 'LOGIN'" in capsys.readouterr().err
+
+
+def test_run_filter_short_alias_matches_substring(filter_suite, capsys, monkeypatch):
+    calls = []
+
+    def complete(self, prompt, case):
+        calls.append(case.name)
+        return "ok"
+
+    monkeypatch.setattr(MockProvider, "complete", complete)
+    assert main(["run", str(filter_suite), "-k", "dark", "--reporter", "pretty"]) == 0
+    output = capsys.readouterr().out
+    assert calls == ["dark-mode"]
+    assert "SKIP  login-broken — filtered out by --filter 'dark'" in output
+    assert "1 passed, 2 skipped" in output
+
+
+def test_run_filter_with_no_match_does_not_build_provider(filter_suite, capsys, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("no provider should be initialized when no cases match")
+
+    monkeypatch.setattr("prompttest.runner.build_provider", unexpected)
+    assert main(["run", str(filter_suite), "--filter", "nope"]) == 2
+    assert "No cases match filter: 'nope'" in capsys.readouterr().err
+
+
+def test_run_filter_combines_with_tags_as_and(tmp_path, capsys, monkeypatch):
+    path = tmp_path / "tests.yaml"
+    path.write_text(
+        """prompt: go
+provider:
+  name: mock
+  default_response: ok
+cases:
+  - name: login-smoke
+    tags: [smoke]
+    expect: [{equals: ok}]
+  - name: login-slow
+    tags: [slow]
+    expect: [{equals: ok}]
+  - name: dark-smoke
+    tags: [smoke]
+    expect: [{equals: ok}]
+""",
+        encoding="utf-8",
+    )
+    calls = []
+
+    def complete(self, prompt, case):
+        calls.append(case.name)
+        return "ok"
+
+    monkeypatch.setattr(MockProvider, "complete", complete)
+    assert (
+        main(
+            [
+                "run",
+                str(path),
+                "--filter",
+                "login",
+                "--tag",
+                "smoke",
+                "--reporter",
+                "json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert calls == ["login-smoke"]
+    assert payload["summary"]["passed"] == 1
+    assert payload["summary"]["skipped"] == 2
+
+    assert main(["run", str(path), "--filter", "login", "--tag", "missing"]) == 2
+    err = capsys.readouterr().err
+    assert "No cases match filter: 'login' (tags: missing)" in err
+
+
+def test_run_filter_on_data_driven_case_names(tmp_path, capsys, monkeypatch):
+    (tmp_path / "cases.jsonl").write_text(
+        '{"id": "a", "text": "first"}\n{"id": "b", "text": "second"}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "prompttest.yaml").write_text(
+        """prompt: "Classify {{text}}"
+provider:
+  name: mock
+  default_response: ok
+cases:
+  - name: label-{id}
+    from: cases.jsonl
+    expect: [{equals: ok}]
+""",
+        encoding="utf-8",
+    )
+    calls = []
+
+    def complete(self, prompt, case):
+        calls.append(case.name)
+        return "ok"
+
+    monkeypatch.setattr(MockProvider, "complete", complete)
+    assert main(["run", str(tmp_path), "-k", "label-b", "--reporter", "json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert calls == ["label-b"]
+    assert [row["case"] for row in payload["results"]] == ["label-a", "label-b"]
+
+
+def test_lint_filter_checks_only_selected_cases(tmp_path, capsys):
+    path = tmp_path / "prompttest.yaml"
+    path.write_text(
+        """prompt: "Hello {{name}}"
+provider:
+  name: mock
+  default_response: ok
+cases:
+  - name: complete
+    vars: {name: Ada}
+    expect: [{contains: ok}]
+  - name: missing-var
+    expect: [{contains: ok}]
+""",
+        encoding="utf-8",
+    )
+    assert main(["lint", str(path), "--filter", "complete"]) == 0
+    assert "1 case(s) ok" in capsys.readouterr().out
+    assert main(["lint", str(path)]) == 2
+    assert "missing template variable: name" in capsys.readouterr().err
+    assert main(["lint", str(path), "--filter", "missing-var"]) == 2
+    assert "missing template variable: name" in capsys.readouterr().err
+    assert main(["lint", str(path), "--filter", "absent"]) == 2
+    assert "No cases match filter: 'absent'" in capsys.readouterr().err

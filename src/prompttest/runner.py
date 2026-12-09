@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import math
 import threading
 import time
@@ -75,6 +76,17 @@ class _CaseTimeoutError(Exception):
     """Internal signal raised when a provider call exceeds the per-case timeout."""
 
 
+def case_matches_filter(name: str, pattern: str) -> bool:
+    """Return whether a case *name* matches a ``--filter`` pattern.
+
+    A pattern containing ``*`` or ``?`` is matched as a glob; any other pattern
+    is matched as a substring. Both are case-sensitive.
+    """
+    if "*" in pattern or "?" in pattern:
+        return fnmatch.fnmatchcase(name, pattern)
+    return pattern in name
+
+
 def run_suites(
     suites: list[Suite],
     *,
@@ -83,26 +95,50 @@ def run_suites(
     fail_fast: bool = False,
     timeout: float | None = None,
     tags: list[str] | None = None,
+    name_filter: str | None = None,
 ) -> RunResult:
     """Run every case in *suites* and return a structured result."""
     if timeout is not None and (not math.isfinite(timeout) or timeout <= 0):
         raise ValueError("timeout must be a positive number")
     required = set(tags or ())
-    if required and not any(
+    pattern = name_filter or None
+
+    def _selected(case: Any) -> bool:
+        if not required.issubset(case.tags):
+            return False
+        return pattern is None or case_matches_filter(case.name, pattern)
+
+    if required and pattern is None and not any(
         required.issubset(case.tags) for suite in suites for case in suite.cases
     ):
         raise PromptTestError(f"No cases match tags: {', '.join(sorted(required))}")
+    if pattern is not None and not any(
+        _selected(case) for suite in suites for case in suite.cases
+    ):
+        tag_suffix = f" (tags: {', '.join(sorted(required))})" if required else ""
+        raise PromptTestError(f"No cases match filter: {pattern!r}{tag_suffix}")
 
     results: list[CaseResult] = []
     for suite in suites:
         provider = None
-        if not required:
+        if not required and pattern is None:
             provider = build_provider(
                 suite.provider, override=provider_override, model_override=model_override
             )
         for case in suite.cases:
             if not required.issubset(case.tags):
                 results.append(CaseResult(suite.name, case.name, "skip", str(suite.path)))
+                continue
+            if pattern is not None and not case_matches_filter(case.name, pattern):
+                results.append(
+                    CaseResult(
+                        suite.name,
+                        case.name,
+                        "skip",
+                        str(suite.path),
+                        skip_reason=f"filtered out by --filter {pattern!r}",
+                    )
+                )
                 continue
             if provider is None:
                 provider = build_provider(

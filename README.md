@@ -92,6 +92,13 @@ reported as skipped without calling the provider. If nothing matches,
 the command reports an error and exits with code 2. Omit `--tag` to run
 without tag filtering.
 
+`--filter PATTERN` (alias `-k`) selects cases by name, not by suite. A
+pattern with `*` or `?` is matched as a glob, anything else as a
+substring; matching is case-sensitive. Unmatched cases are reported as
+skipped and the provider is never called for them. If nothing matches,
+the command prints the pattern in an error and exits with code 2. Combine
+`--tag` and `--filter` to run only cases that satisfy both.
+
 Each case can set `timeout: 2.5` to limit its model call in seconds. This
 overrides `prompttest run --timeout 30` for that case only; cases without a
 `timeout` use the CLI value, or no limit when neither is set. Values must be
@@ -231,6 +238,9 @@ prompttest run --reporter markdown > report.md  # Markdown summary for PRs or $G
 prompttest run -v                  # include prompt and output in the pretty report
 prompttest run --quiet             # pretty: failures/errors and summary only (--verbose wins)
 prompttest run --fail-fast         # stop after the first failing case
+prompttest run --filter login      # only cases whose name contains "login" (alias: -k)
+prompttest run -k "login-*"        # glob with * and ? instead of a substring
+prompttest lint --filter login     # check only the selected cases
 prompttest lint [paths...]         # validate suites without calling a model
 prompttest list [paths...]         # list discovered suites and cases without calling a model
 prompttest list --reporter json    # machine-readable JSON array of {suite, path, cases}
