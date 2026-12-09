@@ -26,6 +26,13 @@ def test_contains_rejects_lists():
     _fail("contains", "abc", ["a"], match="contains_all")
 
 
+def test_contains_ignore_case():
+    _ok("contains_ignore_case", "Paris", "paris")
+    _ok("contains_ignore_case", "paris", "PARIS")
+    _fail("contains_ignore_case", "Paris", "London", match="expected 'London'")
+    _fail("contains_ignore_case", "Paris", ["paris"], match="contains_all")
+
+
 def test_contains_all_and_any():
     _ok("contains_all", "one two three", ["one", "three"])
     _fail("contains_all", "one two", ["one", "four"], match="four")
