@@ -247,6 +247,7 @@ Each item in `expect` is a mapping of assertion name to value. You can put sever
 | `is_json` | the output (or a fenced `json` code block) is valid JSON |
 | `json_has` | the output is a JSON object and contains the given key/value pairs |
 | `json_schema` | JSON output matches the supported schema subset: `type`, `required`, nested `properties`, and `enum` |
+| `json_path` | the value at a dotted/indexed path equals the given value |
 
 `json_schema` takes a schema object or a JSON string containing one:
 
@@ -269,6 +270,19 @@ draft implementation: other validation keywords, such as `items`, `$ref` and
 `$comment`, `title` and `description` are accepted as annotations; they do not
 select a dialect or add validation. Invalid output/schema fails the assertion
 with a diagnostic, rather than erroring the case. No dependency is added.
+
+`json_path` checks one nested value instead of the whole object. The path is a
+dotted key list with non-negative `[index]` groups:
+
+```yaml
+expect:
+  - json_path: {path: "user.roles[0]", equals: "admin"}
+```
+
+Keys may follow an index (`[0].id`) and indexes may follow each other
+(`rows[0][1]`). Values compare as JSON, so `true` is not `1`. A path that is
+malformed, missing from the output, or resolves to a different value fails the
+assertion with a diagnostic; so does output that is not JSON.
 
 ## Commands
 
@@ -344,7 +358,7 @@ Thanks to everyone who has contributed:
 - [@mangeshraut712](https://github.com/mangeshraut712) — per-case YAML `timeout`, `--quiet` pretty reports and the `json_schema` assertion
 - [@Abdulrehman1978](https://github.com/Abdulrehman1978) — skip reasons for cases
 - [@dongheun89](https://github.com/dongheun89) — tag cases and select them with `--tag`, `--filter` by case name, `${ENV}` interpolation in suites, and `repeat` with `pass_threshold`
-- [@juanjopolo25](https://github.com/juanjopolo25) — the `not_regex` assertion
+- [@juanjopolo25](https://github.com/juanjopolo25) - the `not_regex` and `json_path` assertions
 
 ## License
 

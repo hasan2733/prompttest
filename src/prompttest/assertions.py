@@ -500,6 +500,90 @@ def _json_schema(output: str, value: Any) -> AssertionResult:
     return AssertionResult("json_schema", error is None, error or "JSON matched the schema")
 
 
+def _parse_json_path(path: Any) -> list[str | int]:
+    if not isinstance(path, str) or not path:
+        raise ValueError("expected a non-empty path such as 'user.roles[0]'")
+    segments: list[str | int] = []
+    for chunk in path.split("."):
+        if not chunk:
+            raise ValueError("empty segment")
+        rest = chunk
+        if not chunk.startswith("["):
+            end = 0
+            while end < len(chunk) and chunk[end] not in "[]":
+                end += 1
+            if end == 0:
+                raise ValueError(f"empty segment in {chunk!r}")
+            segments.append(chunk[:end])
+            rest = chunk[end:]
+        while rest:
+            if rest[0] != "[":
+                raise ValueError(f"unexpected {rest[0]!r} after a key in {chunk!r}")
+            close = rest.find("]")
+            if close < 0:
+                raise ValueError(f"unclosed '[' in {chunk!r}")
+            digits = rest[1:close]
+            if not digits.isdigit():
+                raise ValueError(
+                    f"index {digits!r} is not a non-negative integer in {chunk!r}"
+                )
+            segments.append(int(digits))
+            rest = rest[close + 1:]
+    return segments
+
+
+def _resolve_json_path(parsed: Any, segments: list[str | int]) -> tuple[bool, Any]:
+    current = parsed
+    for segment in segments:
+        if isinstance(segment, int):
+            if not isinstance(current, list) or segment >= len(current):
+                return False, None
+            current = current[segment]
+        else:
+            if not isinstance(current, dict) or segment not in current:
+                return False, None
+            current = current[segment]
+    return True, current
+
+
+def _json_path(output: str, value: Any) -> AssertionResult:
+    if not isinstance(value, dict) or "path" not in value or "equals" not in value:
+        return AssertionResult(
+            "json_path",
+            False,
+            "json_path expects a mapping with `path` and `equals`, "
+            "e.g. `{path: user.roles[0], equals: admin}`",
+        )
+    path = value["path"]
+    try:
+        segments = _parse_json_path(path)
+    except ValueError as exc:
+        return AssertionResult("json_path", False, f"invalid json_path {path!r}: {exc}")
+    try:
+        parsed = _parse_json(output)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        return AssertionResult(
+            "json_path",
+            False,
+            f"output is not valid JSON ({exc}): {_preview(output)!r}",
+        )
+    found, actual = _resolve_json_path(parsed, segments)
+    if not found:
+        return AssertionResult(
+            "json_path",
+            False,
+            f"path {path!r} not found in output: {_preview(output)!r}",
+        )
+    expected = value["equals"]
+    if _json_equal(actual, expected):
+        return AssertionResult("json_path", True, f"{path!r} resolved to {actual!r}")
+    return AssertionResult(
+        "json_path",
+        False,
+        f"{path!r}: expected {expected!r}, got {actual!r}",
+    )
+
+
 _ASSERTIONS: dict[str, Callable[[str, Any], AssertionResult]] = {
     "contains": _contains,
     "not_contains": _not_contains,
@@ -521,6 +605,7 @@ _ASSERTIONS: dict[str, Callable[[str, Any], AssertionResult]] = {
     "is_json": _is_json,
     "json_has": _json_has,
     "json_schema": _json_schema,
+    "json_path": _json_path,
 }
 
 KNOWN_ASSERTIONS = frozenset(_ASSERTIONS)

@@ -179,3 +179,56 @@ def test_json_schema_bad_output_and_schema_fail_without_raising():
         _fail('json_schema', output, {}, 'output is not valid JSON')
     for schema in (None, [], True, 'not json', '[]', {'type': 'unknown'}, {'type': []}, {'required': 'id'}, {'required': [1]}, {'properties': []}, {'properties': {'unused': {'type': 'unknown'}}}, {'enum': []}, {'enum': float('nan')}, {'items': {'type': 'string'}}):
         _fail('json_schema', '{}', schema, 'invalid schema')
+
+
+def test_json_path_resolves_dotted_and_indexed_paths():
+    _ok('json_path', '{"user": {"roles": ["admin", "dev"]}}', {'path': 'user.roles[0]', 'equals': 'admin'})
+    _ok('json_path', '{"user": {"roles": ["admin", "dev"]}}', {'path': 'user.roles[1]', 'equals': 'dev'})
+    _ok('json_path', '```json\n{"user": {"id": 3}}\n```', {'path': 'user.id', 'equals': 3})
+    _ok('json_path', '[{"id": 7}, {"id": 8}]', {'path': '[1].id', 'equals': 8})
+    _ok('json_path', '{"a": [{"b": [true]}]}', {'path': 'a[0].b[0]', 'equals': True})
+    _ok('json_path', '{"a": {"b": null}}', {'path': 'a.b', 'equals': None})
+
+
+def test_json_path_failure_names_path_expected_and_actual():
+    result = run_assertions('{"user": {"roles": ["dev"]}}', [{'json_path': {'path': 'user.roles[0]', 'equals': 'admin'}}])[0]
+    assert not result.passed
+    assert 'user.roles[0]' in result.message
+    assert repr('admin') in result.message
+    assert repr('dev') in result.message
+    _fail('json_path', '{"count": 2}', {'path': 'count', 'equals': 3}, match="'count'")
+
+
+def test_json_path_missing_path_fails():
+    rows = [
+        ('{"user": {}}', 'user.roles[0]'),            # key absent
+        ('{"user": "api"}', 'user.roles'),            # walks into a scalar
+        ('{"user": {"roles": []}}', 'user.roles[0]'),  # index past the end
+        ('[]', 'user'),                               # string segment on a list
+        ('{"a": 1}', 'a.b'),
+    ]
+    for output, path in rows:
+        result = run_assertions(output, [{'json_path': {'path': path, 'equals': 'admin'}}])[0]
+        assert not result.passed, (output, path)
+        assert 'not found' in result.message
+        assert path in result.message
+
+
+def test_json_path_malformed_path_fails():
+    for path in ('', 'user.', '.user', 'user..id', 'user[', 'user[0', 'user[]', 'user[a]', 'user[0]x', 'user[0][', 'user]0'):
+        result = run_assertions('{"user": {"id": 1}}', [{'json_path': {'path': path, 'equals': 1}}])[0]
+        assert not result.passed, path
+        assert 'invalid json_path' in result.message
+
+
+def test_json_path_rejects_bad_value_and_non_json_output():
+    for value in ('user.id', {}, {'path': 'user.id'}, {'equals': 1}, None):
+        _fail('json_path', '{}', value, match='json_path expects a mapping with `path` and `equals`')
+    for output in ('not json', '{"a":', '[' * 2000):
+        _fail('json_path', output, {'path': 'a', 'equals': 1}, match='not valid JSON')
+
+
+def test_json_path_uses_json_equality_not_python_boolean_equality():
+    _fail('json_path', '{"flag": true}', {'path': 'flag', 'equals': 1}, match='expected 1, got True')
+    _ok('json_path', '{"flag": 1.0}', {'path': 'flag', 'equals': 1})
+    _ok('json_path', '{"user": {"id": 3}}', {'path': 'user', 'equals': {'id': 3}})
