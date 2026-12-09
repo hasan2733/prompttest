@@ -162,6 +162,21 @@ def _regex(output: str, value: Any) -> AssertionResult:
     )
 
 
+def _not_regex(output: str, value: Any) -> AssertionResult:
+    pattern = _as_str(value)
+    try:
+        compiled = re.compile(pattern, re.MULTILINE)
+    except re.error as exc:
+        return AssertionResult("not_regex", False, f"invalid regex {pattern!r}: {exc}")
+    if compiled.search(output):
+        return AssertionResult(
+            "not_regex",
+            False,
+            f"not_regex {pattern!r} matched output: {_preview(output)!r}",
+        )
+    return AssertionResult("not_regex", True, f"did not match {pattern!r}")
+
+
 def _equals(output: str, value: Any) -> AssertionResult:
     expected = _as_str(value).strip()
     actual = output.strip()
@@ -491,6 +506,7 @@ _ASSERTIONS: dict[str, Callable[[str, Any], AssertionResult]] = {
     "contains_all": _contains_all,
     "contains_any": _contains_any,
     "regex": _regex,
+    "not_regex": _not_regex,
     "equals": _equals,
     "equals_exact": _equals_exact,
     "equals_ignore_case": _equals_ignore_case,

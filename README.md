@@ -235,6 +235,7 @@ Each item in `expect` is a mapping of assertion name to value. You can put sever
 | `contains_all` | every string in the list appears |
 | `contains_any` | at least one string in the list appears |
 | `regex` | the pattern matches (multiline) |
+| `not_regex` | the pattern does not match (multiline) |
 | `equals` | the output equals the value, ignoring leading and trailing whitespace |
 | `equals_exact` | the output equals the value with no stripping |
 | `equals_ignore_case` | like `equals`, case-insensitive |

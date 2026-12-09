@@ -39,6 +39,34 @@ def test_regex_and_invalid_regex():
     _fail("regex", "ok", "[", match="invalid regex")
 
 
+def test_not_regex_passes_when_pattern_matches_nothing():
+    _ok("not_regex", "all good", r"^error")
+    _ok("not_regex", "all good\nstill good", r"error:\s+\w+")
+
+
+def test_not_regex_fails_when_pattern_matches():
+    _fail("not_regex", "error: boom", r"error:\s+\w+", match="matched output")
+    # Multiline semantics: ^error matches a later line, same as regex.
+    _fail("not_regex", "all good\nerror: boom", r"^error", match="matched output")
+
+
+def test_not_regex_fail_message_names_pattern_and_value():
+    pattern = r"error:\s+\w+"
+    result = run_assertions("error: boom", [{"not_regex": pattern}])[0]
+    assert not result.passed
+    assert repr(pattern) in result.message
+    assert "error: boom" in result.message
+
+
+def test_not_regex_invalid_pattern_uses_regex_error_message():
+    regex_result = run_assertions("ok", [{"regex": "["}])[0]
+    not_regex_result = run_assertions("ok", [{"not_regex": "["}])[0]
+    assert not regex_result.passed
+    assert not not_regex_result.passed
+    assert "invalid regex" in not_regex_result.message
+    assert not_regex_result.message == regex_result.message
+
+
 def test_equals_variants():
     _ok("equals", "  bug\n", "bug")
     _fail("equals", "bug", "feature")
