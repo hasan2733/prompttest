@@ -344,6 +344,7 @@ Thanks to everyone who has contributed:
 - [@mangeshraut712](https://github.com/mangeshraut712) — per-case YAML `timeout`, `--quiet` pretty reports and the `json_schema` assertion
 - [@Abdulrehman1978](https://github.com/Abdulrehman1978) — skip reasons for cases
 - [@dongheun89](https://github.com/dongheun89) — tag cases and select them with `--tag`, `--filter` by case name, `${ENV}` interpolation in suites, and `repeat` with `pass_threshold`
+- [@juanjopolo25](https://github.com/juanjopolo25) — the `not_regex` assertion
 
 ## License
 
